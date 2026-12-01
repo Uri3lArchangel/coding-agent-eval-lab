@@ -54,6 +54,43 @@ class ReplayTests(unittest.TestCase):
                       "--max-category-regressions", "1")
         self.assertEqual(allowed.returncode, 0)
 
+    def test_unchanged_weak_baseline_fails_absolute_gate(self):
+        default = run("baseline.json", "baseline.json")
+        self.assertEqual(default.returncode, 0, default.stderr)
+        result = run("baseline.json", "baseline.json", "--min-passed", "3")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["overall"]["regressions"], [])
+        self.assertEqual(report["gate"]["reasons"], ["variant passed 2 tasks; requires 3"])
+        self.assertEqual(report["gate"]["min_passed"], 3)
+
+    def test_category_floor_independent_of_overall_floor(self):
+        result = run("baseline.json", "baseline.json", "--min-passed", "2",
+                     "--min-category-passed", "sequence=2",
+                     "--min-category-passed", "boundary=1")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        gate = json.loads(result.stdout)["gate"]
+        self.assertEqual(gate["reasons"], ["variant passed 1 tasks in sequence; requires 2"])
+        self.assertEqual(gate["min_category_passed"], {"boundary": 1, "sequence": 2})
+        passed = run("baseline.json", "candidate.json", "--min-passed", "4",
+                     "--min-category-passed", "sequence=2",
+                     "--min-category-passed", "boundary=2")
+        self.assertEqual(passed.returncode, 0, passed.stderr)
+
+    def test_invalid_floors_fail_without_report(self):
+        for flags in (("--min-passed", "-1"), ("--min-passed", "5"),
+                      ("--min-category-passed", "missing=1"),
+                      ("--min-category-passed", "sequence"),
+                      ("--min-category-passed", "sequence=invalid"),
+                      ("--min-category-passed", "sequence=3"),
+                      ("--min-category-passed", "sequence=1",
+                       "--min-category-passed", "sequence=2")):
+            with self.subTest(flags=flags):
+                result = run("baseline.json", "candidate.json", *flags)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("eval error:", result.stderr)
+
     def test_repeatable_bytes(self):
         self.assertEqual(run().stdout, run().stdout)
 
