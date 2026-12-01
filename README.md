@@ -17,7 +17,12 @@ Python 3.10+; no dependencies or network access. The fixtures are authored, synt
 
 A replay must supply one outcome per known task with a trusted artifact ID (or null for abstention). The evaluator runs the selected, repository-owned repaired function against four deterministic contracts per task. No arbitrary submitted code, dynamic imports, network tools, or shell commands are executed by the evaluator. Traces and token counts are reported metadata, not proof of test execution or model usage. In the demo they are scripted. A passing repair here means only that it passed these curated cases.
 
-The machine-readable JSON shows contract failures, absolute counts, paired improvement and regression IDs, and category-specific gates. It fingerprints the suite, prompt library, repair registry, and both run files. Exit codes are 0 (gate passed), 1 (gate failed, report emitted), and 2 (invalid input, no report). Both regression budgets default to zero; optional flags can relax them separately. The zero-regression gate is not an absolute quality bar: a uniformly poor unchanged run may pass it, so inspect counts too.
+The machine-readable JSON shows contract failures, absolute counts, paired improvement and regression IDs, and category-specific gates. It fingerprints the suite, prompt library, repair registry, and both run files. Exit codes are 0 (gate passed), 1 (gate failed, report emitted), and 2 (invalid input, no report). Both regression budgets default to zero; optional flags can relax them separately. Set an absolute candidate quality bar with `--min-passed COUNT` and repeatable `--min-category-passed CATEGORY=COUNT` flags. These are independent of regression budgets: an unchanged weak run can pass the default relative gate but fail a configured floor. Floors default to zero and counts cannot exceed the configured suite or category size.
+
+```sh
+python3 eval_lab.py baseline.json candidate.json --min-passed 4 \
+  --min-category-passed sequence=2 --min-category-passed boundary=2
+```
 
 The tasks and implementations are bundled and visible, not a secret holdout, and are too small for statistical or model-quality claims. They illustrate replayable evaluator engineering, not a benchmark against SWE-bench. The original [SWE-bench harness documentation](https://www.swebench.com/SWE-bench/api/harness/) is useful background on separating repairs from regressions in code evaluation.
 

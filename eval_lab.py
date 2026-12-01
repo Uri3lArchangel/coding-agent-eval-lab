@@ -1,5 +1,6 @@
 """Evaluate paired, offline coding-agent traces against curated local repairs."""
 import argparse
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -154,7 +155,27 @@ def bucket(rows):
             "delta_tasks": vp - bp, "regressions": regressions, "improvements": improvements}
 
 
-def compare(tasks, suite_sha, prompts_sha, baseline, variant, max_regressions, max_slice_regressions):
+def category_floors(values, tasks):
+    counts = Counter(task["category"] for task in tasks.values())
+    floors = {}
+    for value in values:
+        category, sep, minimum = value.partition("=")
+        if not sep or category not in counts:
+            raise Invalid(f"min-category-passed: expected known CATEGORY=COUNT, got {value!r}")
+        if category in floors:
+            raise Invalid(f"min-category-passed: duplicate category {category!r}")
+        try:
+            minimum = int(minimum)
+        except ValueError as error:
+            raise Invalid(f"min-category-passed: expected integer count for {category}") from error
+        int_in(minimum, 0, counts[category], f"min-category-passed {category}")
+        floors[category] = minimum
+    return floors
+
+
+def compare(tasks, suite_sha, prompts_sha, baseline, variant, max_regressions, max_slice_regressions,
+            min_passed=0, min_category_passed=None):
+    min_category_passed = min_category_passed or {}
     rows = []
     for task_id, task in sorted(tasks.items()):
         rows.append({
@@ -170,9 +191,16 @@ def compare(tasks, suite_sha, prompts_sha, baseline, variant, max_regressions, m
     reasons = []
     if len(overall["regressions"]) > max_regressions:
         reasons.append("overall regression budget exceeded")
+    if overall["variant_passed"] < min_passed:
+        reasons.append(f"variant passed {overall['variant_passed']} tasks; requires {min_passed}")
     for category, report in grouped.items():
         if len(report["regressions"]) > max_slice_regressions:
             reasons.append(f"category regression budget exceeded: {category}")
+        minimum = min_category_passed.get(category, 0)
+        if report["variant_passed"] < minimum:
+            reasons.append(
+                f"variant passed {report['variant_passed']} tasks in {category}; requires {minimum}"
+            )
     return {
         "report_version": 1,
         "suite_sha256": suite_sha,
@@ -185,7 +213,8 @@ def compare(tasks, suite_sha, prompts_sha, baseline, variant, max_regressions, m
         "overall": overall, "categories": grouped, "tasks": rows,
         "gate": {"passed": not reasons, "reasons": reasons,
                  "max_regressions": max_regressions,
-                 "max_category_regressions": max_slice_regressions},
+                 "max_category_regressions": max_slice_regressions,
+                 "min_passed": min_passed, "min_category_passed": min_category_passed},
     }
 
 
@@ -195,6 +224,10 @@ def main():
     parser.add_argument("variant", type=Path)
     parser.add_argument("--max-regressions", type=int, default=0)
     parser.add_argument("--max-category-regressions", type=int, default=0)
+    parser.add_argument("--min-passed", type=int, default=0,
+                        help="minimum candidate tasks that must pass")
+    parser.add_argument("--min-category-passed", metavar="CATEGORY=COUNT", action="append", default=[],
+                        help="minimum candidate tasks that must pass in a category (repeatable)")
     args = parser.parse_args()
     try:
         tasks, digest = suite()
@@ -205,11 +238,13 @@ def main():
         ):
             raise Invalid("trusted prompt library must contain templates with one task placeholder")
         for value, name in ((args.max_regressions, "max-regressions"),
-                            (args.max_category_regressions, "max-category-regressions")):
+                            (args.max_category_regressions, "max-category-regressions"),
+                            (args.min_passed, "min-passed")):
             int_in(value, 0, len(tasks), name)
         report = compare(tasks, digest, prompts_digest, outcomes(args.baseline, tasks, prompts),
                          outcomes(args.variant, tasks, prompts),
-                         args.max_regressions, args.max_category_regressions)
+                         args.max_regressions, args.max_category_regressions, args.min_passed,
+                         category_floors(args.min_category_passed, tasks))
     except (Invalid, OSError) as error:
         print(f"eval error: {error}", file=sys.stderr)
         return 2
