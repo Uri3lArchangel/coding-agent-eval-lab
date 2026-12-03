@@ -186,11 +186,12 @@ def evaluate(docs, queries, k, repeats):
                 "mrr": mean(s[method]["rr"] for s in scores),
             }
         for base in ("bm25", "dense"):
-            deltas = [s["hybrid"]["rr"] - s[base]["rr"] for s in scores]
-            summary[group][f"hybrid_vs_{base}_rr"] = {
-                "wins": sum(d > 0 for d in deltas), "ties": sum(d == 0 for d in deltas),
-                "losses": sum(d < 0 for d in deltas),
-            }
+            for metric, name in (("rr", "rr"), ("recall", f"recall@{k}")):
+                deltas = [s["hybrid"][metric] - s[base][metric] for s in scores]
+                summary[group][f"hybrid_vs_{base}_{name}"] = {
+                    "wins": sum(d > 0 for d in deltas), "ties": sum(d == 0 for d in deltas),
+                    "losses": sum(d < 0 for d in deltas),
+                }
     return {"summary": summary, "profile": profiles, "queries": rows}
 
 
@@ -208,7 +209,7 @@ def main(argv=None):
         p.error(str(e))
     print(json.dumps({"fixture": name, "fixture_sha256": digest, "files": len(docs),
                       "python": platform.python_version(), "platform": platform.platform(),
-                      "dense_dimensions": DIM, "rrf_k": RRF_K,
+                      "k": a.k, "dense_dimensions": DIM, "rrf_k": RRF_K,
                       **evaluate(docs, queries, a.k, a.repeats)}, indent=2, allow_nan=False))
     return 0
 
