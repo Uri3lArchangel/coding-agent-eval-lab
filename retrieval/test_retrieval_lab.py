@@ -61,6 +61,26 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("--repeats", result.stderr)
 
+    def test_cli_paired_recall_uses_requested_cutoff_and_query_group(self):
+        report = json.loads(subprocess.check_output([
+            sys.executable, str(HERE / "retrieval_lab.py"), "--k", "1", "--repeats", "1"
+        ]))
+        self.assertEqual(report["k"], 1)
+        for group, summary in report["summary"].items():
+            rows = [row for row in report["queries"].values()
+                    if group == "all" or row["group"] == group]
+            for base in ("bm25", "dense"):
+                counts = dict(wins=0, ties=0, losses=0)
+                for row in rows:
+                    relevant = set(row["relevant"])
+                    hybrid = len(relevant.intersection(row["scores"]["hybrid"]["top_k"]))
+                    baseline = len(relevant.intersection(row["scores"][base]["top_k"]))
+                    counts["wins" if hybrid > baseline else "losses" if hybrid < baseline
+                           else "ties"] += 1
+                self.assertEqual(summary[f"hybrid_vs_{base}_recall@1"], counts)
+        self.assertEqual(report["summary"]["all"]["hybrid_vs_dense_recall@1"],
+                         dict(wins=0, ties=16, losses=0))
+
     def test_cli_report_and_cross_seed_determinism(self):
         def run(seed):
             output = subprocess.check_output([sys.executable, str(HERE / "retrieval_lab.py"),
@@ -76,6 +96,8 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(a["summary"]["all"]["methods"]["dense"]["recall@5"], 0.8125)
         self.assertEqual(a["summary"]["all"]["hybrid_vs_dense_rr"],
                          dict(wins=0, ties=15, losses=1))
+        self.assertEqual(a["summary"]["paraphrase"]["hybrid_vs_dense_recall@5"],
+                         dict(wins=0, ties=7, losses=1))
         for p in a["profile"].values():
             self.assertEqual(p["samples"], 32)
             self.assertGreaterEqual(p["index_peak_python_bytes"], p["index_retained_python_bytes"])
