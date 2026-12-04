@@ -55,6 +55,44 @@ class RetrievalTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
                 read_fixture(path)
 
+    def test_cli_separates_corpus_from_query_fingerprints(self):
+        data = {"name": "small", "documents": [
+            {"path": "a.py", "text": "bounded delivery"},
+            {"path": "b.py", "text": "retry jobs"},
+        ], "queries": [
+            {"id": "q1", "text": "jobs", "group": "paraphrase", "relevant": ["a.py", "b.py"]},
+            {"id": "q2", "text": "delivery", "group": "identifier-rich", "relevant": ["a.py"]},
+        ]}
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "small.json"
+
+            def run(indent=None):
+                path.write_text(json.dumps(data, indent=indent))
+                return json.loads(subprocess.check_output([
+                    sys.executable, str(HERE / "retrieval_lab.py"),
+                    "--fixture", str(path), "--repeats", "1",
+                ]))
+
+            a = run()
+            data["name"] = "relabeled"
+            data["documents"].reverse()
+            data["queries"][0]["relevant"].reverse()
+            data["queries"].reverse()
+            b = run(2)
+            self.assertNotEqual(a["fixture_sha256"], b["fixture_sha256"])
+            self.assertEqual(a["corpus_sha256"], b["corpus_sha256"])
+            self.assertEqual(a["queries_sha256"], b["queries_sha256"])
+            self.assertEqual(a["summary"], b["summary"])
+
+            data["queries"][0]["relevant"] = ["b.py"]
+            c = run()
+            self.assertEqual(b["corpus_sha256"], c["corpus_sha256"])
+            self.assertNotEqual(b["queries_sha256"], c["queries_sha256"])
+            data["documents"][0]["text"] += " recovered"
+            d = run()
+            self.assertNotEqual(c["corpus_sha256"], d["corpus_sha256"])
+            self.assertEqual(c["queries_sha256"], d["queries_sha256"])
+
     def test_cli_rejects_bad_arguments(self):
         result = subprocess.run([sys.executable, str(HERE / "retrieval_lab.py"), "--repeats", "0"],
                                 capture_output=True, text=True)
