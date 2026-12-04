@@ -194,6 +194,20 @@ def evaluate(docs, queries, k, repeats):
     return {"summary": summary, "profile": profiles, "queries": rows}
 
 
+def input_fingerprints(docs, queries):
+    """Separate evaluated corpus identity from query and relevance identity."""
+    def digest(domain, value):
+        canonical = json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256((domain + "\n" + canonical).encode("ascii")).hexdigest()
+
+    # The reader guarantees unique paths/IDs; relevance lists are evaluated as sets.
+    query_set = [{**q, "relevant": sorted(q["relevant"])} for q in sorted(queries, key=lambda q: q["id"])]
+    return {
+        "corpus_sha256": digest("retrieval-corpus-v1", docs),
+        "queries_sha256": digest("retrieval-queries-v1", query_set),
+    }
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--fixture", type=Path, default=Path(__file__).with_name("synthetic.json"))
@@ -207,6 +221,7 @@ def main(argv=None):
     except (OSError, ValueError) as e:
         p.error(str(e))
     print(json.dumps({"fixture": name, "fixture_sha256": digest, "files": len(docs),
+                      **input_fingerprints(docs, queries),
                       "python": platform.python_version(), "platform": platform.platform(),
                       "dense_dimensions": DIM, "rrf_k": RRF_K,
                       **evaluate(docs, queries, a.k, a.repeats)}, indent=2, allow_nan=False))
