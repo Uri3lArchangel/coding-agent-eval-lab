@@ -1,6 +1,7 @@
 """Evaluate paired, offline coding-agent traces against curated local repairs."""
 import argparse
 import hashlib
+from inspect import signature
 import json
 from pathlib import Path
 import sys
@@ -67,8 +68,32 @@ def suite():
         cases = task["cases"]
         if not isinstance(cases, list) or not 0 < len(cases) <= MAX_CASES:
             raise Invalid(f"{task_id}: invalid cases")
-        for case in cases:
-            fields(case, {"id", "args", "expected"}, task_id)
+        for field in ("category", "prompt"):
+            value = task[field]
+            if not isinstance(value, str) or not value.strip():
+                raise Invalid(f"{task_id}: invalid {field}")
+        case_ids = set()
+        signatures = {
+            name: signature(repair) for name, repair in REGISTRY[task_id].items()
+        }
+        for index, case in enumerate(cases, 1):
+            context = f"{task_id} case {index}"
+            fields(case, {"id", "args", "expected"}, context)
+            case_id = case["id"]
+            if not isinstance(case_id, str) or not case_id.strip():
+                raise Invalid(f"{context}: invalid case ID")
+            if case_id in case_ids:
+                raise Invalid(f"{context}: duplicate case ID {case_id!r}")
+            case_ids.add(case_id)
+            if not isinstance(case["args"], list):
+                raise Invalid(f"{context} ({case_id}): args must be an array")
+            for artifact, contract in signatures.items():
+                try:
+                    contract.bind(*case["args"])
+                except TypeError as error:
+                    raise Invalid(
+                        f"{context} ({case_id}): args do not match {artifact!r}: {error}"
+                    ) from error
     return tasks, digest
 
 
