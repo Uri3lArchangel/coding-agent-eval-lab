@@ -1,6 +1,7 @@
 """Black-box CLI verification with synthetic recorded outcomes."""
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -53,6 +54,34 @@ class ReplayTests(unittest.TestCase):
         allowed = run("baseline.json", "regression.json", "--max-regressions", "1",
                       "--max-category-regressions", "1")
         self.assertEqual(allowed.returncode, 0)
+
+    def test_malformed_suite_is_input_error_not_a_regression(self):
+        def set_case(suite, field, value):
+            suite["chunk-tail"]["cases"][0][field] = value
+
+        edits = (
+            ("duplicate ID", lambda s: set_case(s, "id", s["chunk-tail"]["cases"][1]["id"]), "duplicate case ID"),
+            ("blank ID", lambda s: set_case(s, "id", " "), "invalid case ID"),
+            ("mapping args", lambda s: set_case(s, "args", {"values": [], "size": 2}), "args must be an array"),
+            ("wrong arity", lambda s: set_case(s, "args", [[]]), "args do not match"),
+            ("malformed category", lambda s: s["chunk-tail"].update(category=[]), "invalid category"),
+            ("blank prompt", lambda s: s["chunk-tail"].update(prompt=" "), "invalid prompt"),
+        )
+        for label, edit, message in edits:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                for name in ("eval_lab.py", "solutions.py", "prompts.json", "baseline.json", "candidate.json"):
+                    shutil.copyfile(ROOT / name, Path(tmp) / name)
+                suite = json.loads((ROOT / "tasks.json").read_text())
+                edit(suite)
+                (Path(tmp) / "tasks.json").write_text(json.dumps(suite))
+                result = subprocess.run(
+                    [sys.executable, "eval_lab.py", "baseline.json", "candidate.json"],
+                    cwd=tmp, capture_output=True, text=True, timeout=10,
+                )
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("eval error: chunk-tail", result.stderr)
+                self.assertIn(message, result.stderr)
 
     def test_repeatable_bytes(self):
         self.assertEqual(run().stdout, run().stdout)
