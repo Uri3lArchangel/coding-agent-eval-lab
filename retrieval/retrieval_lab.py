@@ -58,7 +58,7 @@ def read_fixture(path):
     for q in raw["queries"]:
         if (not schema(q, "id text group relevant") or not all(string(q[k]) for k in ("id", "text"))
                 or q["group"] not in GROUPS or type(q["relevant"]) is not list
-                or not q["relevant"] or not all(string(p) and p in docs for p in q["relevant"])
+                or not all(string(p) and p in docs for p in q["relevant"])
                 or len(set(q["relevant"])) != len(q["relevant"]) or q["id"] in queries):
             raise ValueError("invalid/duplicate query, group, or relevance label")
         queries[q["id"]] = q
@@ -139,6 +139,8 @@ class Index:
 
 def measures(paths, relevant, k):
     relevant = set(relevant)
+    if not relevant:
+        return None, None
     recall = len(set(paths[:k]) & relevant) / len(relevant)
     rr = next((1/i for i, p in enumerate(paths, 1) if p in relevant), 0.0)
     return recall, rr
@@ -156,8 +158,11 @@ def evaluate(docs, queries, k, repeats):
             tracemalloc.stop()
         indices[method] = idx
         profiles[method] = {"index_retained_python_bytes": retained, "index_peak_python_bytes": peak}
+    no_gold = defaultdict(list)
     for q in queries:
         rows[q["id"]] = {"group": q["group"], "relevant": q["relevant"], "scores": {}}
+        if not q["relevant"]:
+            no_gold[q["group"]].append(rows[q["id"]]["scores"])
         for method in METHODS:
             ranked = indices[method].search(method, q["text"])
             recall, rr = measures(ranked, q["relevant"], k)
@@ -176,7 +181,8 @@ def evaluate(docs, queries, k, repeats):
         profiles[method].update(warm_p50_ms=median(vals), warm_p95_ms=vals[math.ceil(.95*len(vals))-1], samples=len(vals))
     summary = {}
     for group in ("all", *GROUPS):
-        scores = [r["scores"] for r in rows.values() if group == "all" or r["group"] == group]
+        scores = [r["scores"] for r in rows.values()
+                  if r["relevant"] and (group == "all" or r["group"] == group)]
         if not scores:
             continue
         summary[group] = {"queries": len(scores), "methods": {}}
@@ -191,7 +197,20 @@ def evaluate(docs, queries, k, repeats):
                 "wins": sum(d > 0 for d in deltas), "ties": sum(d == 0 for d in deltas),
                 "losses": sum(d < 0 for d in deltas),
             }
-    return {"summary": summary, "profile": profiles, "queries": rows}
+    report = {"summary": summary, "profile": profiles, "queries": rows}
+    if no_gold:
+        def abstention_stats(scores):
+            return {"queries": len(scores), "methods": {
+                method: {"abstentions": sum(not s[method]["top_k"] for s in scores),
+                         "false_returns": sum(bool(s[method]["top_k"]) for s in scores)}
+                for method in METHODS
+            }}
+
+        report["no_gold"] = {
+            "all": abstention_stats([s for scores in no_gold.values() for s in scores]),
+            **{group: abstention_stats(no_gold[group]) for group in GROUPS if group in no_gold},
+        }
+    return report
 
 
 def main(argv=None):

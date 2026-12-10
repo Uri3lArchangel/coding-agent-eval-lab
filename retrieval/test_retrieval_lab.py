@@ -55,6 +55,46 @@ class RetrievalTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
                 read_fixture(path)
 
+    def test_cli_scores_no_gold_queries_separately(self):
+        fixture = dict(name="abstention", documents=[dict(path="a.py", text="alpha")],
+                       queries=[dict(id="positive", group="identifier-rich", text="alpha",
+                                     relevant=["a.py"])])
+        negatives = [
+            dict(id="empty", group="paraphrase", text="zebrafish", relevant=[]),
+            dict(id="false", group="identifier-rich", text="alpha", relevant=[]),
+        ]
+
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / "case.json"
+
+            def run(queries):
+                path.write_text(json.dumps({**fixture, "queries": queries}))
+                return json.loads(subprocess.check_output(
+                    [sys.executable, str(HERE / "retrieval_lab.py"),
+                     "--fixture", str(path), "--k", "1", "--repeats", "1"]))
+
+            positive = run(fixture["queries"])
+            mixed = run(fixture["queries"] + negatives)
+            only_negatives = run(negatives)
+
+        self.assertNotIn("no_gold", positive)
+        self.assertEqual(mixed["summary"], positive["summary"])
+        self.assertEqual(only_negatives["summary"], {})
+        self.assertEqual(mixed["no_gold"], only_negatives["no_gold"])
+        self.assertEqual(mixed["no_gold"]["all"]["queries"], 2)
+        for method in METHODS:
+            self.assertEqual(mixed["no_gold"]["all"]["methods"][method],
+                             dict(abstentions=1, false_returns=1))
+            self.assertEqual(mixed["no_gold"]["paraphrase"]["methods"][method],
+                             dict(abstentions=1, false_returns=0))
+            self.assertEqual(mixed["no_gold"]["identifier-rich"]["methods"][method],
+                             dict(abstentions=0, false_returns=1))
+            self.assertEqual(mixed["queries"]["empty"]["scores"][method],
+                             dict(recall=None, rr=None, top_k=[]))
+            self.assertEqual(mixed["queries"]["false"]["scores"][method],
+                             dict(recall=None, rr=None, top_k=["a.py"]))
+            self.assertEqual(mixed["profile"][method]["samples"], 3)
+
     def test_cli_rejects_bad_arguments(self):
         result = subprocess.run([sys.executable, str(HERE / "retrieval_lab.py"), "--repeats", "0"],
                                 capture_output=True, text=True)

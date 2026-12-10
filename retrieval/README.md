@@ -16,6 +16,8 @@ Python 3.10+; standard library only.
 - **Hybrid:** reciprocal-rank fusion over the complete positive-evidence lists, with a constant of 60 and stable path tie-breaking.
 - **Report:** macro Recall@k, untruncated MRR, per-query results, paired wins/ties/losses, and a fixture fingerprint. Warm latency includes query encoding, scoring and ranking; index allocation measurements use tracemalloc, not process RSS.
 
+An empty `relevant` list explicitly labels a no-gold query; a missing field is still invalid. Such queries receive `null` Recall and RR and are excluded from the positive summary and paired RR comparisons. For fixtures containing them, the separate `no_gold` section counts abstentions (empty delivered results) and false returns (any returned file) overall and by query group. Positive-only reports keep the same shape; a no-gold-only fixture has an empty positive summary. Runtime profiles still include every query. This is a small selective-retrieval diagnostic, not the full Agent Retrieval Bench protocol.
+
 ## Measured result
 
 One CPython 3.12.14/Linux x86-64 run on 24 original synthetic files and 16 queries with 1,280 timed searches per method:
