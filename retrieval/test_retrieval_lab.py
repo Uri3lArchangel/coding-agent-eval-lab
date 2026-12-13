@@ -61,6 +61,45 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("--repeats", result.stderr)
 
+    def test_cli_validates_unicode_scalar_values(self):
+        path = "src/caf\u00e9_\U0001f680.py"
+        baseline = dict(name="Unicode sample", documents=[dict(path=path, text="alpha")],
+                        queries=[dict(id="1", group="paraphrase", text="alpha", relevant=[path])])
+
+        def run(fixture, data):
+            fixture.write_text(json.dumps(data, ensure_ascii=True), encoding="ascii")
+            return subprocess.run([sys.executable, str(HERE / "retrieval_lab.py"),
+                                   "--fixture", str(fixture), "--repeats", "1"],
+                                  capture_output=True, text=True)
+
+        with tempfile.TemporaryDirectory() as scratch:
+            fixture = Path(scratch) / "unicode.json"
+            good = run(fixture, baseline)
+            self.assertEqual(good.returncode, 0, good.stderr)
+            self.assertEqual(json.loads(good.stdout)["queries"]["1"]["scores"]["dense"]["top_k"], [path])
+
+            def bad_path(data):
+                broken = "src/\ud800.py"
+                data["documents"][0]["path"] = broken
+                data["queries"][0]["relevant"] = [broken]
+
+            for field, mutate in [
+                ("document path", bad_path),
+                ("document text", lambda data: data["documents"][0].update(text="alpha \udfff")),
+                ("query id", lambda data: data["queries"][0].update(id="\ud800")),
+                ("query text", lambda data: data["queries"][0].update(text="alpha \udfff")),
+                ("relevance", lambda data: data["queries"][0].update(relevant=["\ud800"])),
+                ("fixture name", lambda data: data.update(name="\udfff")),
+            ]:
+                with self.subTest(field=field):
+                    malformed = json.loads(json.dumps(baseline))
+                    mutate(malformed)
+                    bad = run(fixture, malformed)
+                    self.assertEqual(bad.returncode, 2, bad.stderr)
+                    self.assertIn("unpaired Unicode surrogate", bad.stderr)
+                    self.assertNotIn("Traceback", bad.stderr)
+                    self.assertEqual(bad.stdout, "")
+
     def test_cli_report_and_cross_seed_determinism(self):
         def run(seed):
             output = subprocess.check_output([sys.executable, str(HERE / "retrieval_lab.py"),
