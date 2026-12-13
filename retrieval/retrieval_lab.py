@@ -41,7 +41,14 @@ def read_fixture(path):
     def schema(obj, keys):
         return type(obj) is dict and set(obj) == set(keys.split())
     def string(value):
-        return type(value) is str and bool(value.strip())
+        if type(value) is not str or not value.strip():
+            return False
+        # json.loads accepts escaped lone surrogates, which are not UTF-8 encodable.
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("fixture contains an unpaired Unicode surrogate") from None
+        return True
     if (not schema(raw, "name documents queries") or not string(raw["name"])
             or not all(type(raw[key]) is list and raw[key] for key in ("documents", "queries"))):
         raise ValueError("fixture must contain name and nonempty documents/queries lists")
